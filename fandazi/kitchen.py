@@ -361,6 +361,14 @@ class Kitchen:
                         "suggestion": i["suggestion"],
                     }
                 )
+            if ingredient:
+                # A later stir or garnish can refer to an ingredient already added.
+                # Keep the actions so clients need not infer additions from step numbers.
+                numbers = sorted({n for item in matches for n in item["used_at"]})
+                result["related_steps"] = [
+                    {"number": n, "action": d["steps"][n - 1]["action"]}
+                    for n in numbers
+                ]
             return dict(
                 **result,
                 ingredients=matches,

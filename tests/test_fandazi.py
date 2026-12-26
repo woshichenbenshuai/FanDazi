@@ -350,7 +350,11 @@ def test_mcp_auth_and_tools(client):
     assert tool("search_recipes", query="炒鸡")["total"] == 2
     assert tool("cook", action="start", recipe_id="home", version=0)["number"] == 1
     assert tool("cook", action="next", version=1)["number"] == 2
-    assert tool("ask_recipe", ingredient="生抽")["ingredients"][0]["used_at"] == [5]
+    answer = tool("ask_recipe", ingredient="生抽")
+    assert answer["ingredients"][0]["used_at"] == [5]
+    assert answer["related_steps"] == [
+        {"number": 5, "action": "沿锅边淋入生抽，翻炒均匀。"}
+    ]
     assert tool("current_step")["number"] == 2
     refresh = c.post(
         "/token",

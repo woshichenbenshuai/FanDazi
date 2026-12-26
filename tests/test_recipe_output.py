@@ -197,6 +197,42 @@ def test_visual_review_persists_and_deduplicates(tmp_path, monkeypatch):
     assert calls == ["/chat/completions"]
 
 
+def test_repeated_ingredient_actions_are_distinguishable(tmp_path, monkeypatch):
+    cfg = Config(
+        "https://cook.example",
+        "sqlite:///" + (tmp_path / "answer.db").as_posix(),
+        "test-only-password",
+        Fernet.generate_key(),
+    )
+    app = create_app(cfg)
+    imp = app.state.importer
+    kitchen = app.state.kitchen
+    imp.configure(ModelConfig(key="test"))
+    raw = {
+        "title": "凉拌黄瓜",
+        "ingredients": ["黄瓜", "醋"],
+        "steps": [
+            "拍碎黄瓜",
+            "淋入一半醋",
+            {"action": "拌匀", "uses": ["黄瓜", "醋"]},
+            "最后淋入剩下的醋",
+        ],
+    }
+    monkeypatch.setattr(importer, "post", lambda *a: json.dumps(raw))
+    recipe = imp.collect("做凉拌黄瓜", [])["recipe"]
+    before = kitchen.change("start", 0, recipe["id"])
+    query = kitchen.ask("醋")
+    assert query["ingredients"][0]["used_at"] == [2, 3, 4]
+    assert query["related_steps"] == [
+        {"number": 2, "action": "淋入一半醋"},
+        {"number": 3, "action": "拌匀"},
+        {"number": 4, "action": "最后淋入剩下的醋"},
+    ]
+    assert kitchen.ask("盐")["related_steps"] == []
+    assert "related_steps" not in kitchen.ask()
+    assert kitchen.current() == before
+
+
 def test_expiry_and_discard(tmp_path, monkeypatch):
     cfg = Config(
         "https://cook.example",
