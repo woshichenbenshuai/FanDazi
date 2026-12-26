@@ -1,0 +1,11 @@
+*
+!requirements.txt
+!start.py
+!fandazi/
+!fandazi/*.py
+!web/
+!web/*
+**/__pycache__
+*.env
+.env
+data

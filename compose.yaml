@@ -1,0 +1,49 @@
+services:
+  database:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: fandazi
+      POSTGRES_DB: fandazi
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run init_deploy.py}
+    volumes:
+      - cookbook:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U fandazi -d fandazi"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+  server:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      database:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql+psycopg://fandazi:${POSTGRES_PASSWORD}@database:5432/fandazi
+      PUBLIC_URL: https://${DOMAIN:?run init_deploy.py}
+      MASTER_KEY: ${MASTER_KEY:?run init_deploy.py}
+      OWNER_PASSWORD: ${OWNER_PASSWORD:?run init_deploy.py}
+      AI_PROVIDER: ${AI_PROVIDER:-openai}
+      AI_MODEL: ${AI_MODEL:-gpt-5.4-mini}
+      AI_API_KEY: ${AI_API_KEY:-}
+      AI_BASE_URL: ${AI_BASE_URL:-https://api.openai.com/v1}
+      AI_AUDIO_MODEL: ${AI_AUDIO_MODEL-gpt-transcribe}
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+  proxy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on: [server]
+    environment:
+      DOMAIN: ${DOMAIN}
+    ports: ["80:80","443:443"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - certificates:/data
+      - proxyconfig:/config
+volumes:
+  cookbook:
+  certificates:
+  proxyconfig:

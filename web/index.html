@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#faf8f2">
+<title>饭搭子 · 私人菜谱库</title>
+<link rel="icon" type="image/svg+xml" href="/static/logo.svg">
+<link rel="stylesheet" href="/static/style.css">
+<script defer src="/static/ui.js"></script>
+</head>
+<body>
+<header><div class="wrap head">
+  <a class="logo" href="/"><img src="/static/logo.svg" width="45" height="45" alt="">饭搭子</a>
+  <nav id="nav" hidden><button class="on" id="homeTab">收藏教程</button><button id="bookTab">我的菜谱</button></nav>
+  <div id="controls" hidden><button id="settings" class="light"><i data-icon="sliders"></i><span>模型设置</span></button><button class="round" id="logout" title="退出登录" aria-label="退出登录"><i data-icon="logout"></i></button></div>
+</div></header>
+<main id="login" class="gate" hidden>
+ <form class="card form" id="loginForm"><img src="/static/logo.svg" width="56" alt=""><h2>欢迎回到饭搭子</h2><p>登录你的私人菜谱库</p>
+ <label>私人密码<input type="password" id="password" required autocomplete="current-password"></label><p role="alert" id="loginError"></p><button class="primary">进入饭搭子</button></form>
+</main>
+<main class="wrap" id="app" hidden>
+ <section class="hero"><div><h1>好菜谱，<em>交给饭搭子</em></h1><p>收藏喜欢的教程，做饭时让 AI 一步步说给你听。</p></div>
+ <img src="/static/wok.svg" alt="炒锅里翻腾着辣椒和鸡块"></section>
+ <div id="dashboard">
+ <section class="card upload">
+  <h2><i data-icon="bookmark"></i>收藏新教程</h2>
+  <div id="modes" role="group" aria-label="素材类型">
+   <button class="on" data-mode="text"><i data-icon="link"></i>链接 / 文字</button>
+   <button data-mode="image"><i data-icon="image"></i>图片</button>
+   <button data-mode="video"><i data-icon="film"></i>视频 / 录屏</button>
+  </div>
+  <div class="compose">
+    <label id="drop" hidden><input id="files" type="file" accept="image/*" multiple>
+      <span class="up"><i data-icon="upload"></i></span>
+      <b id="dropTitle"></b><small id="dropHint"></small><span id="fileList"></span>
+    </label>
+    <div class="textbox">
+     <textarea id="text" maxlength="20000" aria-label="分享链接或教程文字" placeholder="粘贴小红书、抖音、B 站等分享链接，或直接输入菜谱做法…"></textarea>
+     <div class="inbox"><button id="example"><i data-icon="file"></i>填入示例</button><button id="clear" hidden>清空</button><button id="paste"><i data-icon="paste"></i>粘贴</button></div>
+    </div>
+  </div>
+  <p id="uploadMessage" role="status" hidden></p>
+  <div class="uploadBottom"><button id="modelStatus" title="设置解析模型"><span class="dot"></span><span id="modelName"></span><i data-icon="right"></i></button>
+  <button class="primary" id="save"><i data-icon="magic"></i><span>解析并收藏</span></button></div>
+ </section>
+ <aside>
+  <section class="card recent"><div class="line"><h2>最近收藏</h2><button id="all">全部 <i data-icon="right"></i></button></div><div id="recent"></div></section>
+  <button id="connect"><span class="voice"><i data-icon="mic"></i></span><span><b>连接语音 AI</b><small>在常用 AI 里跟着语音做饭</small></span><i data-icon="right"></i></button>
+ </aside>
+ </div>
+ <section id="book" hidden>
+    <div class="line"><h2>我的菜谱 <span id="count"></span></h2><label class="search"><i data-icon="search"></i><input id="search" aria-label="搜索菜谱" placeholder="搜索菜名、来源或口味"></label></div>
+    <div id="list"></div>
+ </section>
+ <footer><i data-icon="lock"></i>私人菜谱库<span>·</span>仅你和已授权的 AI 可访问</footer>
+</main>
+<dialog id="dialog"><div class="line modalhead"><h2 id="modalTitle"></h2><button id="close" class="round" aria-label="关闭"><i data-icon="close"></i></button></div>
+ <div id="modalBody"></div>
+</dialog>
+<template id="modelTemplate">
+ <form class="form" id="modelForm">
+  <label>解析服务<select name="provider"><option value="openai">OpenAI · GPT</option><option value="relay">自定义中转站 · OpenAI 兼容</option><option value="qwen">阿里云百炼 · 千问 Omni</option></select></label>
+  <label>接口基础地址 · Base URL<input type="url" name="base" required spellcheck="false" placeholder="https://你的服务地址/v1"></label>
+  <label>API Key<input type="password" name="key" autocomplete="new-password" placeholder="输入所选服务的密钥" maxlength="1024"></label>
+  <label>解析模型<input name="model" required spellcheck="false" placeholder="填写支持图像的模型名"></label>
+  <label id="audioRow">语音转写模型<input name="audio_model" placeholder="留空则只分析画面和补充文字"></label>
+  <p id="modelHelp" class="hint"></p>
+  <p class="hint">密钥加密保存在服务端。素材将发给所选服务，可能产生费用。请使用可信服务和专用密钥。</p>
+  <p id="modelMsg" role="status" hidden></p>
+  <div class="row"><button type="button" id="forget">清除配置</button><button type="button" id="test" class="light">测试连接</button><button class="primary" id="apply">保存设置</button></div>
+ </form>
+</template>
+<div id="toast" role="status" hidden></div>
+<noscript>请启用 JavaScript 后打开饭搭子。</noscript>
+</body></html>
