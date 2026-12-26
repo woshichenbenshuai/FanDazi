@@ -83,6 +83,15 @@ class Recipe(Base):
     note: Mapped[str] = mapped_column(Text, default="")
 
 
+class Draft(Base):
+    __tablename__ = "recipe_drafts"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    fingerprint: Mapped[str] = mapped_column(String(64), unique=True)
+    link_hash: Mapped[str] = mapped_column(String(64))
+    created: Mapped[float] = mapped_column(Float, default=time.time)
+    payload: Mapped[str] = mapped_column(Text)
+
+
 class Progress(Base):
     __tablename__ = "progress"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)

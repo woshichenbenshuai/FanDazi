@@ -182,6 +182,7 @@ def create_app(cfg=None):
     def library():
         return {
             **kitchen.search(),
+            "drafts": importer.pending(),
             "model": importer.settings().public(),
             "mcp": auth.resource,
             "local": cfg.local,
@@ -227,7 +228,7 @@ def create_app(cfg=None):
         importer.forget()
         return {"ok": True}
 
-    def process(job, text, files):
+    def process(job, text, files, visual_only):
         def update(status):
             jobs[job] = {
                 "state": "working",
@@ -236,8 +237,9 @@ def create_app(cfg=None):
             }
 
         try:
-            result = importer.collect(text, files, update)
-            jobs[job] = {"state": "done", "time": time.monotonic(), **result}
+            result = importer.collect(text, files, update, visual_only=visual_only)
+            state = "review" if "draft_id" in result else "done"
+            jobs[job] = {"state": state, "time": time.monotonic(), **result}
         except UserError as e:
             jobs[job] = {
                 "state": "error",
@@ -265,6 +267,7 @@ def create_app(cfg=None):
                 max_files=9, max_fields=4, max_part_size=100000
             ) as form:
                 text = str(form.get("text", ""))
+                visual_only = form.get("visual_only") == "1"
                 total = 0
                 for f in form.getlist("files"):
                     if not hasattr(f, "read"):
@@ -284,7 +287,7 @@ def create_app(cfg=None):
                 "time": time.monotonic(),
             }
             threading.Thread(
-                target=process, args=(job, text, files), daemon=True
+                target=process, args=(job, text, files, visual_only), daemon=True
             ).start()
             return {"job": job}
         except BaseException:
@@ -293,9 +296,23 @@ def create_app(cfg=None):
 
     @app.get("/api/jobs/{job}")
     def status(job: str):
-        if job not in jobs:
+        state = jobs.get(job)
+        if not state or time.monotonic() - state["time"] > 3600:
             raise UserError("任务已过期，请先查看菜谱库。")
-        return jobs[job]
+        return state
+
+    @app.get("/api/drafts/{draft_id}")
+    def draft(draft_id: str):
+        return importer.draft(draft_id)
+
+    @app.post("/api/drafts/{draft_id}/review")
+    def review(draft_id: str, dish: Dish):
+        return importer.review(draft_id, dish)
+
+    @app.delete("/api/drafts/{draft_id}")
+    def discard(draft_id: str):
+        importer.discard(draft_id)
+        return {"ok": True}
 
     @app.get("/consent", response_class=HTMLResponse)
     def consent(ticket: str):

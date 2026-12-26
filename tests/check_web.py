@@ -10,6 +10,7 @@ from cryptography.fernet import Fernet
 from playwright.sync_api import sync_playwright
 
 sys.path.insert(0, str(Path.cwd()))
+from fandazi import importer
 from fandazi.app import create_app
 from fandazi.db import Config
 
@@ -90,7 +91,9 @@ with tempfile.TemporaryDirectory() as td:
         page.wait_for_selector("#dialog", state="hidden")
         page.reload()
         page.wait_for_selector("#modelStatus.ready")
-        page.route("**/api/collect", lambda r: r.fulfill(status=202, json={"job": "demo"}))
+        page.route(
+            "**/api/collect", lambda r: r.fulfill(status=202, json={"job": "demo"})
+        )
         page.route(
             "**/api/jobs/demo",
             lambda r: r.fulfill(
@@ -99,7 +102,11 @@ with tempfile.TemporaryDirectory() as td:
         )
         share = "分享 https://v.douyin.com/example/"
         page.fill("#text", share)
-        page.click("#save")
+        page.wait_for_selector("#visualOnly:visible")
+        page.check("#visualOnly")
+        with page.expect_request("**/api/collect") as captured:
+            page.click("#save")
+        assert 'name="visual_only"' in captured.value.post_data
         page.wait_for_selector("#supplement:visible")
         with page.expect_file_chooser():
             page.click("button[data-file=image]")
@@ -108,6 +115,38 @@ with tempfile.TemporaryDirectory() as td:
         assert not page.locator("#supplement").is_visible()
         page.click("#clear")
         page.click("button[data-mode=text]")
+        page.unroute("**/api/collect")
+        assert page.locator("#visualOnly").is_hidden()
+        calls = []
+
+        def reply(cfg, route, payload):
+            calls.append(route)
+            return '<img src=x onerror="alert(1)">请校对菜谱'
+
+        importer.post = reply
+        page.fill("#text", "请整理鸡蛋汤")
+        page.click("#save")
+        page.wait_for_selector("#modalBody pre")
+        assert page.locator("#modalBody pre img").count() == 0
+        page.reload()
+        page.click("#drafts button")
+        page.wait_for_selector("#modalBody pre")
+        assert page.evaluate(
+            "document.querySelector('#dialog').scrollWidth <= document.querySelector('#dialog').clientWidth"
+        )
+        page.get_by_label("菜名", exact=True).fill("鸡蛋汤")
+        page.get_by_label("食材", exact=True).fill("鸡蛋")
+        page.get_by_label("原始用量", exact=False).fill("2个")
+        page.get_by_label("第 1 步", exact=True).fill("打散鸡蛋")
+        page.get_by_role("button", name="添加步骤").click()
+        page.get_by_label("第 2 步", exact=True).fill("加水煮熟")
+        page.screenshot(path=str(out / "review.png"))
+        page.get_by_role("button", name="保存到我的菜谱").click()
+        page.wait_for_selector("#modalBody .detail ol")
+        assert page.locator("#modalBody ol li").count() == 2
+        assert page.locator("#drafts").is_hidden()
+        assert calls == ["/chat/completions"]
+        page.click("#close")
         page.click("#settings")
         assert page.input_value("input[name=key]") == ""
         assert page.input_value("input[name=audio_model]") == "test-audio"

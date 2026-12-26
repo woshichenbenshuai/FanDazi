@@ -65,7 +65,7 @@ def test_share_to_recipe_and_deduplication(imp, monkeypatch):
 
     def video(data, native, speech):
         assert data == b"video" and not native and speech
-        return [{"type": "image_url"}], b"audio", 60
+        return [(0, b"jpeg")], b"audio", 60
 
     def model(settings, route, payload=None, fields=None):
         calls.append(route)
@@ -74,7 +74,7 @@ def test_share_to_recipe_and_deduplication(imp, monkeypatch):
         content = payload["messages"][0]["content"]
         assert "口播转写：豆腐放锅里蒸" in content[0]["text"]
         assert "作品简介：蒸豆腐" in content[0]["text"]
-        assert content[1]["type"] == "image_url"
+        assert content[2]["type"] == "image_url"
         return json.dumps(
             {
                 "title": "蒸豆腐",
@@ -135,7 +135,7 @@ def test_redirect_safety(monkeypatch):
 
 def test_transcript_failure_is_visible(monkeypatch):
     monkeypatch.setattr(
-        importer, "video_parts", lambda *a: ([{"type": "image_url"}], b"wav", 10)
+        importer, "video_parts", lambda *a: ([(0, b"jpeg")], b"wav", 10)
     )
 
     def model(cfg, route, payload=None, fields=None):

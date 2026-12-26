@@ -78,7 +78,7 @@ def request(url, body=None, headers=None):
                     "Accept-Encoding": "identity",
                     **(headers or {}),
                 },
-                timeout=urllib3.Timeout(connect=7, read=150 if provider else 18),
+                timeout=urllib3.Timeout(connect=7, read=240 if provider else 18),
                 preload_content=False,
                 redirect=False,
                 retries=False,

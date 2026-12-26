@@ -1,5 +1,6 @@
 import base64
 import io
+import math
 import re
 import subprocess
 import tempfile
@@ -7,7 +8,7 @@ from pathlib import Path
 
 import imageio_ffmpeg
 import pillow_heif
-from PIL import Image, ImageOps
+from PIL import Image, ImageDraw, ImageOps
 
 from .kitchen import UserError
 
@@ -60,6 +61,63 @@ def ffmpeg(*args, check=True):
         return r.stderr.decode("utf8", "replace")
     except (RuntimeError, OSError, subprocess.TimeoutExpired):
         raise UserError("视频处理失败，请检查 FFmpeg 或剪短视频再试。") from None
+
+
+def _caption_sheet(frames):
+    """Tile the lower part of neighboring frames with their approximate offsets."""
+    with Image.open(io.BytesIO(frames[0][1])) as first:
+        portrait = first.height > first.width
+        width = 380 if portrait else 500
+        height = round(width * first.height / first.width)
+    top, bottom = (0.55, 0.86) if portrait else (0.55, 1.0)
+    height = min(210, max(1, round(height * (bottom - top))))
+    row_height = height + 16
+    sheet = Image.new("RGB", (2 * width, math.ceil(len(frames) / 2) * row_height))
+    draw = ImageDraw.Draw(sheet)
+    for index, (seconds, data) in enumerate(frames):
+        x, y = (index % 2) * width, (index // 2) * row_height
+        draw.text((x + 4, y), f"{seconds:.1f} s", fill="white")
+        with Image.open(io.BytesIO(data)) as frame:
+            band = frame.crop(
+                (
+                    0,
+                    int(frame.height * top),
+                    frame.width,
+                    math.ceil(frame.height * bottom),
+                )
+            )
+            band.thumbnail((width, height))
+            sheet.paste(band, (x + (width - band.width) // 2, y + 16))
+    out = io.BytesIO()
+    sheet.save(out, "JPEG", quality=88)
+    return out.getvalue()
+
+
+def frame_content(frames, *, captions):
+    """Send at most 24 images, including extra subtitle samples when speech is missing."""
+
+    def image(raw):
+        return {"type": "image_url", "image_url": {"url": data_url("image/jpeg", raw)}}
+
+    content = []
+    include_bands = captions and len(frames) > 24
+    count = min(len(frames), 12 if include_bands else 24)
+    for i in range(count):
+        start = i * len(frames) // count
+        end = (i + 1) * len(frames) // count
+        seconds, data = frames[start]
+        content.extend([{"type": "text", "text": f"约 {seconds:.1f} 秒"}, image(data)])
+        if include_bands:
+            content.extend(
+                [
+                    {
+                        "type": "text",
+                        "text": "同一段画面的字幕区域，按行从左到右，标注为视频位置（秒），非烹饪时长。",
+                    },
+                    image(_caption_sheet(frames[start:end])),
+                ]
+            )
+    return content
 
 
 def video_parts(data, native=False, transcribe=True):
@@ -116,30 +174,21 @@ def video_parts(data, native=False, transcribe=True):
                 None,
                 duration,
             )
-        interval = max(1, duration / 24)
+        # Decode once. The caller selects the final images after transcription.
+        interval = max(1, duration / 168)
         ffmpeg(
             *source,
             "-vf",
             f"fps=1/{interval:.4f}:round=up,scale=800:800:force_original_aspect_ratio=decrease",
             "-frames:v",
-            "24",
+            "168",
             "-q:v",
             "4",
             root / "frame%03d.jpg",
         )
         frames = []
         for i, frame in enumerate(sorted(root.glob("frame*.jpg"))):
-            frames.extend(
-                [
-                    {"type": "text", "text": f"约 {i * interval:.1f} 秒"},
-                    {
-                        "type": "image_url",
-                        "image_url": {
-                            "url": data_url("image/jpeg", frame.read_bytes())
-                        },
-                    },
-                ]
-            )
+            frames.append((i * interval, frame.read_bytes()))
         if not frames:
             raise UserError("没有读到有效画面，请换一段视频。")
         audio = None

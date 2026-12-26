@@ -37,7 +37,7 @@ async function api(path,method='GET',data){
  const r=await fetch('/api/'+path,{method,headers,body:data});
  if(r.status===401){showLogin();throw Error('请登录')}
  const obj=await r.json().catch(()=>({message:'服务暂时无法响应，请稍后重试。'}));
- if(!r.ok)throw Error(obj.message||obj.detail||'请求未完成');
+ if(!r.ok)throw Object.assign(Error(obj.message||obj.detail||'请求未完成'),{status:r.status});
  return obj;
 }
 function modal(title){
@@ -78,15 +78,29 @@ async function refresh(){
  $('recent').replaceChildren(...state.items.slice(0,2).map(r=>recipeButton(r,false)));
  $('modelStatus').classList.toggle('ready',state.model.configured);
  $('modelName').textContent=state.model.configured?state.model.model:'设置解析模型';
+ const drafts=$('drafts');
+ drafts.hidden=!state.drafts?.length;
+ drafts.replaceChildren(el('b','待校对 · 保存时不会再次调用模型'));
+ for(const d of state.drafts||[]){
+  const label=[d.title||d.author||'未命名教程',d.source].filter(Boolean).join(' · ');
+  const b=button(label,()=>reviewDraft(d));b.append(icon('right'));drafts.append(b);
+ }
+ syncVisualOption();
  renderList()
 }
 $('loginForm').onsubmit=async e=>{
- e.preventDefault();try{await api('login','POST',{password:$('password').value});$('password').value='';await refresh()}catch(e){$('loginError').textContent=e.message}
+ e.preventDefault();try{await api('login','POST',{password:$('password').value});$('password').value='';await resume()}catch(e){$('loginError').textContent=e.message}
 };
 $('logout').onclick=async()=>{await api('logout','POST');location.reload()};
 function message(id,s,tone='error'){
  const box=$(id);box.textContent=s;box.hidden=!s;box.dataset.tone=tone;
  if(id==='uploadMessage')$('supplement').hidden=true;
+}
+function syncVisualOption(){
+ const show=state?.model?.configured&&state.model.provider!=='qwen'&&state.model.audio_model&&
+   (mode==='video'||(mode==='text'&&/https?\\?:\/\//i.test($('text').value)));
+ $('visualOption').hidden=!show;
+ if(!show)$('visualOnly').checked=false;
 }
 function choose(next){
  mode=next;
@@ -98,6 +112,7 @@ function choose(next){
  $('dropTitle').textContent=mode==='image'?'选择或拖入教程截图':'选择或拖入视频、录屏';
  $('dropHint').textContent=mode==='image'?'最多 9 张 · JPG / PNG / HEIC · 总计 96 MB':'MP4 / MOV / WebM · 最多 10 分钟，96 MB';
  message('uploadMessage','');
+ syncVisualOption();
 }
 for(const b of $('modes').children)b.onclick=()=>choose(b.dataset.mode);
 for(const b of $('supplement').children)b.onclick=()=>{choose(b.dataset.file);$('files').click()};
@@ -109,7 +124,7 @@ $('files').onchange=()=>{
 $('drop').ondragover=e=>{e.preventDefault();$('drop').classList.add('drag')};
 $('drop').ondragleave=()=>$('drop').classList.remove('drag');
 $('drop').ondrop=e=>{e.preventDefault();$('drop').classList.remove('drag');$('files').files=e.dataTransfer.files;$('files').onchange()};
-$('text').oninput=()=>{$('clear').hidden=!$('text').value&&!$('files').files.length;message('uploadMessage','')};
+$('text').oninput=()=>{$('clear').hidden=!$('text').value&&!$('files').files.length;message('uploadMessage','');syncVisualOption()};
 $('clear').onclick=()=>{choose(mode);$('text').value='';$('text').oninput()};
 $('example').onclick=()=>{
  if($('text').value&&!confirm('用示例替换当前文字？'))return;
@@ -124,12 +139,24 @@ function busy(active){
 async function watch(job){
  busy(true);
  try{
+  let retries=0;
   while(true){
-   const r=await api('jobs/'+job);
+   let r;
+   try{r=await api('jobs/'+job);retries=0}
+   catch(e){
+    if(e.status===400){sessionStorage.removeItem('job');await refresh();throw e}
+    if(!$('login').hidden||++retries>6)throw Error('连接中断，请刷新页面查看进度，无需重新提交。');
+    message('uploadMessage','连接中断，正在重新查询进度…','working');
+    await new Promise(resolve=>setTimeout(resolve,2500));continue;
+   }
    message('uploadMessage',r.message,r.state==='working'?'working':r.state==='done'?'success':'error');
    if(r.state!=='working'){
     sessionStorage.removeItem('job');
-    if(r.state==='done'){
+    if(r.state==='review'){
+     await refresh();
+     const d=state.drafts.find(x=>x.id===r.draft_id);
+     if(d)await reviewDraft(d)
+    }else if(r.state==='done'){
      $('clear').onclick();await refresh();await detail(r.recipe.id,r.message)
     }else if(mode==='text'&&r.supplement){
      $('supplement').hidden=false;
@@ -138,7 +165,15 @@ async function watch(job){
    }
    await new Promise(resolve=>setTimeout(resolve,1300))
   }
- }catch(e){sessionStorage.removeItem('job');message('uploadMessage',e.message)}finally{busy(false)}
+ }catch(e){message('uploadMessage',e.message)}finally{busy(false)}
+}
+async function reviewDraft(info){
+ try{
+  const draft=await api('drafts/'+info.id);
+  const dish={title:'',tags:[],ingredients:[],steps:[],notes:'',...draft.fields};
+  dish.author=draft.author||dish.author||'';
+  edit(dish,{...draft,...info})
+ }catch(e){toast(e.message)}
 }
 $('save').onclick=async()=>{
  const files=[...$('files').files],text=$('text').value.trim();
@@ -149,8 +184,9 @@ $('save').onclick=async()=>{
   message('uploadMessage','请先设置解析服务。也可以填入示例，按相同格式免密钥导入文字。');settings();return;
  }
  const fd=new FormData();fd.append('text',text);for(const file of files)fd.append('files',file);
+ if(!$('visualOption').hidden&&$('visualOnly').checked)fd.append('visual_only','1');
  busy(true);message('uploadMessage','正在上传素材…','working');
- try{const r=await api('collect','POST',fd);sessionStorage.setItem('job',r.job);await watch(r.job)}
+ try{const r=await api('collect','POST',fd);$('visualOnly').checked=false;sessionStorage.setItem('job',r.job);await watch(r.job)}
  catch(e){busy(false);message('uploadMessage',e.message)}
 };
 function settings(){
@@ -212,28 +248,74 @@ async function detail(id,notice){
   const row=el('div','','row');row.append(button('校对菜谱',()=>edit(d)),button('连接语音 AI',connect,'primary'));content.append(row)
  }catch(e){toast(e.message)}
 }
-function edit(d){
- const form=el('form','','form');modal('校对菜谱').append(form);
- function field(label,obj,key,multi=false){
-  const l=el('label',label),input=el(multi?'textarea':'input');input.value=obj[key]??'';input.oninput=()=>obj[key]=input.value.trim();l.append(input);form.append(l);
+function edit(d,draft){
+ const form=el('form','','form');modal(draft?'校对并收藏':'校对菜谱').append(form);
+ if(draft){
+  const expires=new Date(draft.expires*1000).toLocaleString('zh-CN');
+  form.append(el('p','请对照原教程校对，保存时不会再次调用模型。草稿保留至 '+expires+'。','hint'));
+  if(draft.notice)form.append(el('p',draft.notice,'notice'));
+  const reply=el('details');reply.open=!d.title;
+  reply.append(el('summary','查看模型原回复'),el('pre',draft.answer));form.append(reply);
  }
- field('菜名',d,'title');field('原作者',d,'author');
- const tags={value:d.tags.join('、')};field('标签（用顿号分隔）',tags,'value');
- for(const i of d.ingredients){
-  field('食材',i,'name');field('原始用量（如 15毫升、适量）',i,'original');
+ function field(parent,label,obj,key,max=400,multi=false,required=false){
+  const l=el('label',label),input=el(multi?'textarea':'input');
+  input.maxLength=max;input.required=required;input.value=obj[key]??'';
+  input.oninput=()=>obj[key]=input.value.trim();l.append(input);parent.append(l);
+  return input;
  }
- for(const [j,s] of d.steps.entries()){field('第 '+(j+1)+' 步',s,'action',true);field('火候',s,'heat');field('时间',s,'duration');field('完成标志',s,'done');field('提示',s,'tip')}
- field('注意事项',d,'notes',true);
- const msg=el('p','','hint');form.append(msg,el('button','保存校对','primary'));
+ field(form,'菜名',d,'title',60,false,true);field(form,'原作者',d,'author',60);
+ const tags={value:d.tags.join('、')};field(form,'标签（用顿号分隔）',tags,'value');
+ function group(label,rows,limit,render){
+  const list=el('div','','form');
+  const add=button('添加'+label,()=>{rows.push({});draw();list.lastChild.querySelector('input,textarea').focus()});
+  function draw(){
+   list.replaceChildren();add.disabled=rows.length>=limit;
+   rows.forEach((row,index)=>{
+    const box=el('fieldset');list.append(box);
+    render(box,row,index);
+    if(rows.length>1)box.append(button('移除此项',()=>{rows.splice(index,1);draw()},''));
+   });
+  }
+  if(!rows.length)rows.push({});
+  draw();form.append(list,add);
+ }
+ group('食材',d.ingredients,100,(box,i)=>{
+  field(box,'食材',i,'name',50,false,true);
+  field(box,'原始用量（如 15毫升、适量）',i,'original',100);
+  if(i.suggestion)field(box,'参考建议',i,'suggestion',120);
+ });
+ group('步骤',d.steps,60,(box,s,j)=>{
+  field(box,'第 '+(j+1)+' 步',s,'action',260,true,true);
+  const extra=el('details');extra.append(el('summary','火候、时间和提示'));box.append(extra);
+  field(extra,'火候',s,'heat');field(extra,'烹饪时长',s,'duration');
+  field(extra,'完成标志',s,'done');field(extra,'提示',s,'tip');
+  const offset=field(extra,'原视频位置（秒）',s,'seconds');
+  offset.type='number';offset.min='0';offset.max='86400';offset.step='1';
+  offset.oninput=()=>s.seconds=offset.value===''?null:offset.valueAsNumber;
+  offset.oninvalid=()=>extra.open=true;
+ });
+ field(form,'注意事项',d,'notes',400,true);
+ const msg=el('p','','hint'),save=el('button',draft?'保存到我的菜谱':'保存校对','primary');
+ msg.setAttribute('role','alert');form.append(msg,save);
+ if(draft)form.append(button('丢弃草稿',async()=>{
+  if(!confirm('丢弃后无法恢复，重新解析可能产生费用。确认丢弃？'))return;
+  try{await api('drafts/'+draft.id,'DELETE');await refresh();$('dialog').close();message('uploadMessage','')}
+  catch(e){msg.textContent=e.message}
+ }));
  form.onsubmit=async e=>{
   e.preventDefault();
   d.tags=tags.value.split(/[、,，]/).map(s=>s.trim()).filter(Boolean);
   for(const i of d.ingredients){
-   const m=i.original.match(/^(\d+(?:\.\d+)?)\s*([^\d]+)$/);
-   i.amount=m?Number(m[1]):null;i.unit=m?m[2]:'';
+   const m=(i.original||'').match(/^(\d+(?:\.\d+)?)\s*([\u4e00-\u9fffa-zA-Z]{1,16})$/);
+   i.amount=m&&Number(m[1])>0?Number(m[1]):null;i.unit=i.amount?m[2]:'';
   }
-  for(const s of d.steps)s.uses=d.ingredients.filter(i=>s.action.includes(i.name)||s.uses.includes(i.name)).map(i=>i.name);
-  try{await api('recipes/'+d.id,'PUT',d);await refresh();detail(d.id,'校对已保存。')}catch(e){msg.textContent=e.message}
+  for(const s of d.steps)s.uses=d.ingredients.filter(i=>s.action.includes(i.name)||s.uses?.includes(i.name)).map(i=>i.name).slice(0,40);
+  save.disabled=true;
+  try{
+   const r=draft?await api('drafts/'+draft.id+'/review','POST',d):await api('recipes/'+d.id,'PUT',d);
+   if(draft)message('uploadMessage','');
+   await refresh();await detail(draft?r.recipe.id:d.id,'校对已保存。')
+  }catch(e){msg.textContent=e.message}finally{save.disabled=false}
  };
 }
 function copyButton(label,value){
@@ -262,4 +344,5 @@ async function connect(){
  }
 }
 $('connect').onclick=connect;
-refresh().then(()=>{const job=sessionStorage.getItem('job');if(job)watch(job)}).catch(e=>{if($('login').hidden)toast(e.message)});
+async function resume(){await refresh();const job=sessionStorage.getItem('job');if(job)await watch(job)}
+resume().catch(e=>{if($('login').hidden)toast(e.message)});
