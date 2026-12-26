@@ -7,11 +7,12 @@ from typing import Literal
 
 from cryptography.fernet import Fernet, InvalidToken
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 
+from . import douyin
 from .db import Recipe, Setting
-from .kitchen import Dish, Ingredient, Step, UserError, digest, summary
+from .kitchen import Dish, Ingredient, NeedsMaterial, Step, UserError, digest, summary
 from .media import image_input, video_parts
 from .transport import (
     MAX_FILE,
@@ -133,13 +134,22 @@ def analyze(settings, text, files, progress):
                 }
                 if settings.audio_model == "gpt-transcribe":
                     fields["chunking_strategy"] = "auto"
-                transcript = post(settings, "/audio/transcriptions", fields=fields)
-                if not isinstance(transcript, str):
-                    raise UserError("转写结果无法识别，请检查语音接口。")
-                text += "\n口播转写：" + transcript[:25000]
+                try:
+                    transcript = post(settings, "/audio/transcriptions", fields=fields)
+                except UserError:
+                    transcript = None
+                if isinstance(transcript, str) and transcript.strip():
+                    text += "\n口播转写：" + transcript[:25000]
+                else:
+                    notice = "口播转写未成功，仅依据画面和文字整理。请核对用量和火候，或检查语音转写设置。"
+                    progress("口播未能转写，正在根据画面和文字整理")
             elif not native:
                 notice = "仅依据抽取的画面和补充文字整理，未使用口播。"
-    progress("正在整理食材与步骤")
+    if notice:
+        text += "\n未获得口播，请只提取画面和文字中明确出现的内容，不要猜测用量或步骤。"
+    progress(
+        "正在整理食材与步骤" if not notice else "正在根据画面和文字整理，未使用口播"
+    )
     instruction = PROMPT + "\n以下为素材：\n" + text
     answer = chat(
         settings,
@@ -148,7 +158,7 @@ def analyze(settings, text, files, progress):
     try:
         obj = json.loads(answer[answer.index("{") : answer.rindex("}") + 1])
         if obj.get("incomplete"):
-            raise UserError("没有找到完整做法，请补充视频、截图或详细文字。")
+            raise NeedsMaterial("没有找到完整做法，请补充视频、截图或详细文字。")
         dish = Dish.model_validate(obj)
         for s in dish.steps:
             if duration is None or (s.seconds or 0) > duration:
@@ -157,6 +167,8 @@ def analyze(settings, text, files, progress):
         raise UserError(
             "模型没有返回可用的菜谱，未保存。请换更完整的素材或检查模型。"
         ) from None
+    if notice:
+        dish.notes = (notice + "\n" + dish.notes).strip()[:400]
     return dish, notice
 
 
@@ -195,7 +207,9 @@ class Importer:
         cfg.verify()
         if test:
             chat(cfg, "请只回复 OK。")
-            return {"message": "文字接口已连接。视频还需要视觉模型和可选的转写接口。"}
+            return {
+                "message": "文字连接成功。图片识别和语音转写将在导入对应素材时使用。"
+            }
         with self.sessions.begin() as db:
             db.merge(
                 Setting(
@@ -224,6 +238,19 @@ class Importer:
         finally:
             self.lock.release()
 
+    def _duplicate(self, fingerprint, link=""):
+        match = Recipe.fingerprint == fingerprint
+        if link:
+            match = or_(match, Recipe.url == link)
+        with self.sessions() as db:
+            existing = db.scalar(select(Recipe).where(match))
+            if existing:
+                return {
+                    "recipe": summary(existing),
+                    "duplicate": True,
+                    "message": "这份教程已收藏，可以直接查看。",
+                }
+
     def _collect(self, text, files, progress):
         if (not text and not files) or len(text) > 20000:
             raise UserError("请输入链接、做法或上传素材，文字上限 2 万字。")
@@ -235,6 +262,7 @@ class Importer:
             or sum(len(data) for _, data in files) > MAX_FILE
         ):
             raise UserError("请选择最多 9 张图片或 1 个视频，总大小不超过 96 MB。")
+        text = text.replace(r"https\://", "https://").replace(r"http\://", "http://")
         url = extract_url(text)
         if len(url) > 3000:
             raise UserError("链接过长，请使用原始分享链接。")
@@ -252,25 +280,36 @@ class Importer:
                 else re.sub(r"\s+", "", text)
             )
         )
-        with self.sessions() as db:
-            existing = db.scalar(select(Recipe).filter_by(fingerprint=fingerprint))
-            if existing:
-                return {
-                    "recipe": summary(existing),
-                    "duplicate": True,
-                    "message": "这份教程已收藏，可以直接查看。",
-                }
+        duplicate = self._duplicate(fingerprint, link)
+        if duplicate:
+            return duplicate
+        clip = None
         if url:
             text = text.replace(url, "").strip()
             if not files:
-                progress("正在读取公开教程")
                 try:
-                    page, files = fetch_source(url)
-                    text += "\n" + page
-                except UserError:
+                    if douyin.supports(url):
+                        progress("正在读取抖音分享页")
+                        clip = douyin.resolve(url)
+                        video_fingerprint = digest(clip.permalink)
+                        duplicate = self._duplicate(video_fingerprint, clip.permalink)
+                        if duplicate:
+                            return duplicate
+                        progress("已找到抖音作品，正在读取视频")
+                        files = douyin.download(clip)
+                        fingerprint = video_fingerprint
+                        text += f"\n原作者：{clip.author}\n作品简介：{clip.description}"
+                    else:
+                        progress("正在读取公开教程")
+                        page, files = fetch_source(url)
+                        text += "\n" + page
+                except UserError as exc:
                     if len(text) < 35 or "\n" not in text:
-                        raise
+                        raise NeedsMaterial(str(exc)) from None
+                    clip = None
         dish, notice = analyze(self.settings(), text.strip(), files, progress)
+        if clip and clip.author:
+            dish.author = clip.author
         row = Recipe(
             id=uuid.uuid4().hex,
             source=source,

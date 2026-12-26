@@ -84,7 +84,10 @@ $('loginForm').onsubmit=async e=>{
  e.preventDefault();try{await api('login','POST',{password:$('password').value});$('password').value='';await refresh()}catch(e){$('loginError').textContent=e.message}
 };
 $('logout').onclick=async()=>{await api('logout','POST');location.reload()};
-function message(id,s){$(id).textContent=s;$(id).hidden=!s}
+function message(id,s,tone='error'){
+ const box=$(id);box.textContent=s;box.hidden=!s;box.dataset.tone=tone;
+ if(id==='uploadMessage')$('supplement').hidden=true;
+}
 function choose(next){
  mode=next;
  for(const b of $('modes').children){b.classList.toggle('on',b.dataset.mode===mode);b.setAttribute('aria-pressed',String(b.dataset.mode===mode))}
@@ -97,6 +100,7 @@ function choose(next){
  message('uploadMessage','');
 }
 for(const b of $('modes').children)b.onclick=()=>choose(b.dataset.mode);
+for(const b of $('supplement').children)b.onclick=()=>{choose(b.dataset.file);$('files').click()};
 choose('text');
 $('files').onchange=()=>{
  const items=[...$('files').files];
@@ -105,7 +109,7 @@ $('files').onchange=()=>{
 $('drop').ondragover=e=>{e.preventDefault();$('drop').classList.add('drag')};
 $('drop').ondragleave=()=>$('drop').classList.remove('drag');
 $('drop').ondrop=e=>{e.preventDefault();$('drop').classList.remove('drag');$('files').files=e.dataTransfer.files;$('files').onchange()};
-$('text').oninput=()=>{$('clear').hidden=!$('text').value&&!$('files').files.length};
+$('text').oninput=()=>{$('clear').hidden=!$('text').value&&!$('files').files.length;message('uploadMessage','')};
 $('clear').onclick=()=>{choose(mode);$('text').value='';$('text').oninput()};
 $('example').onclick=()=>{
  if($('text').value&&!confirm('用示例替换当前文字？'))return;
@@ -122,11 +126,13 @@ async function watch(job){
  try{
   while(true){
    const r=await api('jobs/'+job);
-   message('uploadMessage',r.message);
+   message('uploadMessage',r.message,r.state==='working'?'working':r.state==='done'?'success':'error');
    if(r.state!=='working'){
     sessionStorage.removeItem('job');
     if(r.state==='done'){
      $('clear').onclick();await refresh();await detail(r.recipe.id,r.message)
+    }else if(mode==='text'&&r.supplement){
+     $('supplement').hidden=false;
     }
     break
    }
@@ -143,7 +149,7 @@ $('save').onclick=async()=>{
   message('uploadMessage','请先设置解析服务。也可以填入示例，按相同格式免密钥导入文字。');settings();return;
  }
  const fd=new FormData();fd.append('text',text);for(const file of files)fd.append('files',file);
- busy(true);message('uploadMessage','正在上传素材…');
+ busy(true);message('uploadMessage','正在上传素材…','working');
  try{const r=await api('collect','POST',fd);sessionStorage.setItem('job',r.job);await watch(r.job)}
  catch(e){busy(false);message('uploadMessage',e.message)}
 };
@@ -170,10 +176,10 @@ function settings(){
  async function submit(test){
   if(!form.reportValidity())return;
   $('test').disabled=$('apply').disabled=true;
-  message('modelMsg',test?'正在测试文字接口…':'正在保存…');
+  message('modelMsg',test?'正在测试文字接口…':'正在保存…','working');
   try{
    const result=await api(test?'model/test':'model',test?'POST':'PUT',Object.fromEntries(new FormData(form)));
-   if(test) message('modelMsg',result.message);
+   if(test) message('modelMsg',result.message,'success');
    else{f.key.value='';await refresh();$('dialog').close();toast('模型设置已保存');message('uploadMessage','')}
   }catch(e){message('modelMsg',e.message)}finally{if($('test'))$('test').disabled=$('apply').disabled=false}
  }

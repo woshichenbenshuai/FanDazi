@@ -14,6 +14,10 @@ class UserError(Exception):
     """可安全展示给用户的提示。"""
 
 
+class NeedsMaterial(UserError):
+    """A source needs a screenshot, recording or detailed cooking instructions."""
+
+
 class Value(BaseModel):
     model_config = ConfigDict(
         str_strip_whitespace=True,

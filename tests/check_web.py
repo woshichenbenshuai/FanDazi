@@ -90,9 +90,32 @@ with tempfile.TemporaryDirectory() as td:
         page.wait_for_selector("#dialog", state="hidden")
         page.reload()
         page.wait_for_selector("#modelStatus.ready")
+        page.route("**/api/collect", lambda r: r.fulfill(status=202, json={"job": "demo"}))
+        page.route(
+            "**/api/jobs/demo",
+            lambda r: r.fulfill(
+                json={"state": "error", "message": "抖音未提供视频", "supplement": True}
+            ),
+        )
+        share = "分享 https://v.douyin.com/example/"
+        page.fill("#text", share)
+        page.click("#save")
+        page.wait_for_selector("#supplement:visible")
+        with page.expect_file_chooser():
+            page.click("button[data-file=image]")
+        assert page.input_value("#text") == share
+        assert page.locator("#drop").is_visible()
+        assert not page.locator("#supplement").is_visible()
+        page.click("#clear")
+        page.click("button[data-mode=text]")
         page.click("#settings")
         assert page.input_value("input[name=key]") == ""
         assert page.input_value("input[name=audio_model]") == "test-audio"
+        page.route(
+            "**/api/model/test", lambda r: r.fulfill(json={"message": "文字连接成功"})
+        )
+        page.click("#test")
+        page.wait_for_selector("#modelMsg[data-tone=success]")
         page.once("dialog", lambda dialog: dialog.accept())
         page.click("#forget")
         page.wait_for_selector("#dialog", state="hidden")

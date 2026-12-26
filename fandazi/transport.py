@@ -90,6 +90,9 @@ def request(url, body=None, headers=None):
                     if not provider and mime.startswith(("video/", "image/"))
                     else 4 * 1024 * 1024
                 )
+                size = reply.headers.get("Content-Length", "")
+                if size.isdecimal() and len(size) < 20 and int(size) > limit:
+                    raise UserError("内容太大，请缩短视频或分段上传。")
                 data = reply.read(limit + 1, decode_content=False)
                 if len(data) > limit:
                     raise UserError("内容太大，请缩短视频或分段上传。")

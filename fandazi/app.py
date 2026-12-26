@@ -25,7 +25,7 @@ from .auth import OwnerAuth, random_id
 from .bundle import doubao_zip
 from .db import ROOT, Config, Progress, Recipe, database
 from .importer import Importer, ModelConfig
-from .kitchen import Dish, Kitchen, UserError, summary
+from .kitchen import Dish, Kitchen, NeedsMaterial, UserError, summary
 from .plugin import INSTRUCTIONS, create_plugin
 from .transport import MAX_FILE
 
@@ -239,7 +239,12 @@ def create_app(cfg=None):
             result = importer.collect(text, files, update)
             jobs[job] = {"state": "done", "time": time.monotonic(), **result}
         except UserError as e:
-            jobs[job] = {"state": "error", "message": str(e), "time": time.monotonic()}
+            jobs[job] = {
+                "state": "error",
+                "message": str(e),
+                "supplement": isinstance(e, NeedsMaterial) and not files,
+                "time": time.monotonic(),
+            }
         except Exception as e:  # noqa: BLE001 - report a terminal job state without exposing request data
             log.error("Import failed (%s)", type(e).__name__)
             jobs[job] = {
