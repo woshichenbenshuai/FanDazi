@@ -100,7 +100,13 @@ def create_app(cfg=None):
                 return JSONResponse({"message": "上传内容过大，请压缩或分段。"}, 413)
         response = await call_next(request)
         response.headers["X-Content-Type-Options"] = "nosniff"
-        response.headers["Referrer-Policy"] = "no-referrer"
+        # no-referrer makes Origin null on HTML form POSTs. Send only the
+        # origin on the consent page, never the query containing the ticket.
+        response.headers["Referrer-Policy"] = (
+            "strict-origin"
+            if path == "/consent" and request.method == "GET"
+            else "no-referrer"
+        )
         response.headers["Cache-Control"] = "no-store"
         response.headers["X-Frame-Options"] = "DENY"
         if path in ("/", "/consent"):
@@ -322,7 +328,7 @@ def create_app(cfg=None):
         name = escape(info["name"])
         redirect = escape(info["params"]["redirect_uri"])
         return f"""<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-        <title>连接饭搭子</title><link rel="stylesheet" href="/static/style.css"><main class="gate"><form method="post" class="card form">
+        <title>连接饭搭子</title><link rel="stylesheet" href="/static/style.css"><main class="gate"><form method="post" action="/consent" class="card form">
         <h2>将饭搭子连接至 {name}</h2><p>允许此应用查询和收藏菜谱、更新跟做进度、换算用量和记录口味。导入可能产生模型费用。仅授权你主动连接的应用。</p>
         <p>请核对回调地址<br><b>{redirect}</b></p><input type="hidden" name="ticket" value="{escape(ticket)}">
         <label>饭搭子私人密码<input type="password" name="password" required autocomplete="current-password"></label>
@@ -331,7 +337,9 @@ def create_app(cfg=None):
     @app.post("/consent")
     async def approve(request: Request):
         if request.headers.get("origin", cfg.base) != cfg.base:
-            raise UserError("来源不正确。")
+            raise UserError(
+                "无法确认授权页来源。请关闭此页，回到发起连接的应用重新授权。"
+            )
         async with request.form() as form:
             check(form.get("password", ""))
             return RedirectResponse(auth.consent(str(form.get("ticket", ""))), 303)

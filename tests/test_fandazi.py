@@ -300,12 +300,29 @@ def test_mcp_auth_and_tools(client):
     )
     assert r.status_code in [302, 303], r.text
     ticket = parse_qs(urlsplit(r.headers["location"]).query)["ticket"][0]
-    assert "Test AI" in c.get("/consent", params={"ticket": ticket}).text
+    form = c.get("/consent", params={"ticket": ticket})
+    assert "Test AI" in form.text
+    assert form.headers["referrer-policy"] == "strict-origin"
+    assert 'action="/consent"' in form.text
+    assert c.get("/").headers["referrer-policy"] == "no-referrer"
+    for origin in ("null", "https://elsewhere.example"):
+        assert (
+            c.post(
+                "/consent",
+                headers={"Origin": origin},
+                data={"ticket": ticket, "password": "test-owner-password"},
+                follow_redirects=False,
+            ).status_code
+            == 400
+        )
     r = c.post(
         "/consent",
+        headers={"Origin": URL},
         data={"ticket": ticket, "password": "test-owner-password"},
         follow_redirects=False,
     )
+    assert r.status_code == 303
+    assert r.headers["referrer-policy"] == "no-referrer"
     code = parse_qs(urlsplit(r.headers["location"]).query)["code"][0]
     payload = {
         "client_id": cid,

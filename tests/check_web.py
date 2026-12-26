@@ -4,6 +4,7 @@ import tempfile
 import threading
 import time
 from pathlib import Path
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 import uvicorn
 from cryptography.fernet import Fernet
@@ -13,6 +14,56 @@ sys.path.insert(0, str(Path.cwd()))
 from fandazi import importer
 from fandazi.app import create_app
 from fandazi.db import Config
+
+
+def check_oauth_form(browser, base):
+    """Drive a real HTML form. TestClient alone does not implement Origin policy."""
+    page = browser.new_page(viewport={"width": 390, "height": 844})
+    page.set_default_timeout(8000)
+    callback = "http://127.0.0.1:54161/callback"
+    page.route(callback + "**", lambda route: route.fulfill(body="test callback"))
+    try:
+        registration = page.request.post(
+            base + "/register",
+            data={
+                "client_name": "Test kitchen",
+                "redirect_uris": [callback],
+                "token_endpoint_auth_method": "none",
+                "grant_types": ["authorization_code", "refresh_token"],
+                "response_types": ["code"],
+            },
+        )
+        assert registration.status == 201
+        query = urlencode(
+            {
+                "client_id": registration.json()["client_id"],
+                "redirect_uri": callback,
+                "scope": "kitchen",
+                "resource": base + "/mcp",
+                "response_type": "code",
+                "state": "browser-check",
+                "code_challenge": "a" * 43,
+                "code_challenge_method": "S256",
+            }
+        )
+        page.goto(base + "/authorize?" + query)
+        page.locator('input[name="password"]').fill("temp-test-password")
+        with page.expect_response(
+            lambda r: r.request.method == "POST" and urlsplit(r.url).path == "/consent"
+        ) as result:
+            page.get_by_role("button", name="同意并连接").click()
+        res = result.value
+        sent = res.request.headers
+        print("Consent POST", res.status, "Origin", sent.get("origin"))
+        assert res.status == 303 and sent.get("origin") == base
+        assert "ticket" not in sent.get("referer", "")
+        assert urlsplit(res.url).query == ""
+        page.wait_for_url(callback + "**")
+        params = parse_qs(urlsplit(page.url).query)
+        assert params["state"] == ["browser-check"] and params.get("code")
+    finally:
+        page.close()
+
 
 out = Path.cwd() / "test-previews"
 out.mkdir(exist_ok=True)
@@ -39,6 +90,7 @@ with tempfile.TemporaryDirectory() as td:
         time.sleep(0.05)
     with sync_playwright() as p:
         b = p.chromium.launch(channel="chrome", headless=True)
+        check_oauth_form(b, url)
         page = b.new_page(viewport={"width": 1440, "height": 930})
         page.set_default_timeout(5500)
         errors = []
